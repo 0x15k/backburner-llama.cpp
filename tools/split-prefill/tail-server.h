@@ -673,7 +673,20 @@ private:
         b.n_tokens = n_tok;
         const int rc = llama_decode(ctx_, b);
         llama_batch_free(b);
-        if (rc != 0) { err = "tail llama_decode failed: " + std::to_string(rc); return nullptr; }
+        if (rc != 0) {
+            err = "tail llama_decode failed: " + std::to_string(rc);
+            if (rc < -1) {
+                // A fatal decode error can leave a Metal backend permanently failed.
+                // Do not let the next HELLO reuse this context, even with identical settings.
+                log_(err + "; discarding failed tail context before the next session");
+                llama_free(ctx_);
+                ctx_ = nullptr;
+                n_valid_ = 0;
+                h_rows_on_ = false;
+                taps_.clear();
+            }
+            return nullptr;
+        }
         if (llama_ffn_offload_failed(ctx_)) { err = "tail FFN offload failed (see the phone log)"; return nullptr; }
         if (lg_mode == 0) { llama_synchronize(ctx_); return nullptr; }
         return lg_mode == 2 ? llama_get_logits(ctx_) : llama_get_logits_ith(ctx_, n_tok - 1);
